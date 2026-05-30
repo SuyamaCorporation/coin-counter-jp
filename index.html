@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>硬貨カウンタ — アプリ工場 #145</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: 'Hiragino Sans', 'Yu Gothic', sans-serif; }
+  input[type=number] { -moz-appearance: textfield; }
+  input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  input:focus { outline: none; box-shadow: 0 0 0 3px rgba(245,158,11,0.4); border-color: #f59e0b; }
+  .coin-card { transition: transform 0.2s, box-shadow 0.2s; }
+  .coin-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(0,0,0,0.12); }
+  .tab-active { background: linear-gradient(135deg, #f59e0b, #d97706); color: white; }
+</style>
+</head>
+<body class="bg-gradient-to-br from-amber-50 via-yellow-50 to-orange-50 min-h-screen">
+
+<header class="bg-gradient-to-r from-amber-600 via-yellow-600 to-orange-600 text-white shadow-xl">
+  <div class="max-w-5xl mx-auto px-6 py-12">
+    <div class="flex items-center gap-3 mb-3">
+      <span class="text-4xl">🪙</span>
+      <span class="text-sm bg-white/20 px-3 py-1 rounded-full">アプリ工場 #145</span>
+    </div>
+    <h1 class="text-4xl md:text-5xl font-bold mb-3">硬貨カウンタ</h1>
+    <p class="text-amber-100 text-lg">小銭を数える・逆算する。財布の整理がはかどります。</p>
+  </div>
+</header>
+
+<main class="max-w-5xl mx-auto px-6 py-10 space-y-8">
+
+  <div id="loadIndicator" class="hidden text-sm text-amber-800 bg-amber-100 border border-amber-200 rounded-lg px-4 py-2" role="status">
+    💾 保存済データを表示中
+  </div>
+
+  <nav class="flex gap-2 bg-white p-1.5 rounded-xl shadow inline-flex" aria-label="モード切替">
+    <button id="tabCount" class="tab-btn tab-active px-5 py-2 rounded-lg font-semibold text-sm transition" aria-label="数える モード">🔢 数える</button>
+    <button id="tabReverse" class="tab-btn px-5 py-2 rounded-lg font-semibold text-sm text-slate-600 hover:bg-slate-100 transition" aria-label="金額から逆算 モード">↩️ 金額から逆算</button>
+  </nav>
+
+  <!-- COUNT MODE -->
+  <section id="paneCount" class="space-y-8">
+    <div class="bg-gradient-to-br from-amber-500 to-orange-600 text-white rounded-2xl shadow-lg p-8 text-center">
+      <div class="text-sm opacity-80">合計金額</div>
+      <div id="totalAmount" class="text-6xl md:text-7xl font-bold mt-2 tabular-nums">¥0</div>
+      <div id="totalCoins" class="text-sm opacity-80 mt-2">合計 0 枚</div>
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-3 gap-4" id="coinGrid"></div>
+
+    <button id="clearCount" aria-label="全てクリア" class="px-5 py-2.5 bg-rose-500 hover:bg-rose-600 text-white font-semibold rounded-lg shadow transition active:scale-95">🗑️ 全てクリア</button>
+  </section>
+
+  <!-- REVERSE MODE -->
+  <section id="paneReverse" class="hidden space-y-6">
+    <div class="bg-white rounded-2xl shadow-lg p-6 md:p-8">
+      <label for="targetYen" class="block text-lg font-semibold text-slate-700 mb-3">💴 金額を入力</label>
+      <div class="flex items-center gap-3">
+        <span class="text-3xl">¥</span>
+        <input id="targetYen" type="number" min="0" max="999999" aria-label="逆算したい金額" placeholder="1234" class="flex-1 text-3xl px-4 py-3 border-2 border-slate-200 rounded-xl font-bold tabular-nums" />
+      </div>
+      <p class="text-xs text-slate-500 mt-2">※ 最少枚数解（500円玉から貪欲法）を計算します</p>
+    </div>
+
+    <div class="bg-white rounded-2xl shadow-lg p-6 md:p-8">
+      <h2 class="text-lg font-semibold text-slate-700 mb-4">📐 最少枚数解</h2>
+      <div id="reverseResult" class="space-y-3"></div>
+      <div id="reverseSummary" class="mt-5 pt-5 border-t border-slate-200 flex justify-between font-bold text-slate-800">
+        <span>合計枚数</span>
+        <span id="reverseCoinTotal">0 枚</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="text-center text-sm text-slate-500 py-8">
+  © アプリ工場 #145 — localStorage 完結
+</footer>
+
+<script>
+  const STORAGE_KEY = 'app-factory-coin-counter-jp-v1';
+  const COINS = [
+    { val: 500, color: '#d4af37', stroke: '#996515', label: '500円' },
+    { val: 100, color: '#c0c0c0', stroke: '#808080', label: '100円' },
+    { val:  50, color: '#cdcdcd', stroke: '#888888', label: '50円' },
+    { val:  10, color: '#b87333', stroke: '#8b4513', label: '10円' },
+    { val:   5, color: '#daa520', stroke: '#a0741b', label: '5円' },
+    { val:   1, color: '#e8e8e8', stroke: '#a0a0a0', label: '1円' },
+  ];
+
+  let counts = {}; COINS.forEach(c => counts[c.val] = 0);
+
+  function svgCoin(c) {
+    const has5Hole = (c.val === 5 || c.val === 50);
+    return `
+      <svg viewBox="0 0 80 80" width="64" height="64" aria-label="${c.label}玉" role="img">
+        <circle cx="40" cy="40" r="34" fill="${c.color}" stroke="${c.stroke}" stroke-width="3" />
+        <circle cx="40" cy="40" r="28" fill="none" stroke="${c.stroke}" stroke-width="1" opacity="0.4" />
+        ${has5Hole ? `<circle cx="40" cy="40" r="6" fill="#fef3c7" stroke="${c.stroke}" stroke-width="2" />` : `<text x="40" y="48" text-anchor="middle" font-size="18" font-weight="bold" fill="${c.stroke}">${c.val}</text>`}
+      </svg>
+    `;
+  }
+
+  function renderCoinGrid() {
+    const grid = document.getElementById('coinGrid');
+    grid.innerHTML = '';
+    COINS.forEach(c => {
+      const card = document.createElement('div');
+      card.className = 'coin-card bg-white rounded-xl shadow p-4 flex items-center gap-4';
+      card.innerHTML = `
+        <div class="flex-shrink-0">${svgCoin(c)}</div>
+        <div class="flex-1">
+          <div class="text-xs text-slate-500">${c.label}</div>
+          <div class="flex items-center gap-2 mt-1">
+            <button data-v="${c.val}" data-d="-1" aria-label="${c.label} を1枚減らす" class="adjBtn w-8 h-8 bg-rose-500 hover:bg-rose-600 text-white rounded font-bold transition active:scale-95">−</button>
+            <input data-v="${c.val}" type="number" min="0" max="9999" value="${counts[c.val]}" aria-label="${c.label} の枚数" class="coinInput w-20 text-center px-2 py-1.5 border-2 border-slate-200 rounded font-bold tabular-nums" />
+            <button data-v="${c.val}" data-d="1" aria-label="${c.label} を1枚増やす" class="adjBtn w-8 h-8 bg-emerald-500 hover:bg-emerald-600 text-white rounded font-bold transition active:scale-95">＋</button>
+          </div>
+        </div>
+        <div class="text-right">
+          <div class="text-xs text-slate-400">小計</div>
+          <div class="text-lg font-bold text-amber-700 tabular-nums" data-sub="${c.val}">¥0</div>
+        </div>
+      `;
+      grid.appendChild(card);
+    });
+    grid.querySelectorAll('.coinInput').forEach(el => {
+      el.addEventListener('input', e => {
+        const v = +e.target.dataset.v;
+        let n = parseInt(e.target.value || '0', 10);
+        if (isNaN(n) || n < 0) n = 0;
+        if (n > 9999) n = 9999;
+        counts[v] = n;
+        updateTotals();
+        save();
+      });
+    });
+    grid.querySelectorAll('.adjBtn').forEach(el => {
+      el.addEventListener('click', e => {
+        const v = +e.currentTarget.dataset.v;
+        const d = +e.currentTarget.dataset.d;
+        counts[v] = Math.max(0, Math.min(9999, counts[v] + d));
+        renderCoinGrid();
+        updateTotals();
+        save();
+      });
+    });
+  }
+
+  function updateTotals() {
+    let total = 0, totalCoins = 0;
+    COINS.forEach(c => {
+      const sub = counts[c.val] * c.val;
+      total += sub;
+      totalCoins += counts[c.val];
+      const el = document.querySelector(`[data-sub="${c.val}"]`);
+      if (el) el.textContent = '¥' + sub.toLocaleString();
+    });
+    document.getElementById('totalAmount').textContent = '¥' + total.toLocaleString();
+    document.getElementById('totalCoins').textContent  = `合計 ${totalCoins.toLocaleString()} 枚`;
+  }
+
+  function save() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ counts, target: document.getElementById('targetYen').value })); } catch(e) {} }
+
+  document.getElementById('clearCount').addEventListener('click', () => {
+    COINS.forEach(c => counts[c.val] = 0);
+    renderCoinGrid();
+    updateTotals();
+    save();
+  });
+
+  // tabs
+  const tabCount = document.getElementById('tabCount');
+  const tabReverse = document.getElementById('tabReverse');
+  const paneCount = document.getElementById('paneCount');
+  const paneReverse = document.getElementById('paneReverse');
+  function setTab(which) {
+    if (which === 'count') {
+      paneCount.classList.remove('hidden');
+      paneReverse.classList.add('hidden');
+      tabCount.classList.add('tab-active');
+      tabCount.classList.remove('text-slate-600');
+      tabReverse.classList.remove('tab-active');
+      tabReverse.classList.add('text-slate-600');
+    } else {
+      paneCount.classList.add('hidden');
+      paneReverse.classList.remove('hidden');
+      tabReverse.classList.add('tab-active');
+      tabReverse.classList.remove('text-slate-600');
+      tabCount.classList.remove('tab-active');
+      tabCount.classList.add('text-slate-600');
+      computeReverse();
+    }
+  }
+  tabCount.addEventListener('click', () => setTab('count'));
+  tabReverse.addEventListener('click', () => setTab('reverse'));
+
+  // reverse
+  function computeReverse() {
+    const target = Math.max(0, Math.min(999999, parseInt(document.getElementById('targetYen').value || '0', 10)));
+    let remain = target;
+    const out = [];
+    let total = 0;
+    COINS.forEach(c => {
+      const n = Math.floor(remain / c.val);
+      remain -= n * c.val;
+      total += n;
+      out.push({ ...c, n });
+    });
+
+    const result = document.getElementById('reverseResult');
+    result.innerHTML = '';
+    if (target === 0) {
+      result.innerHTML = '<div class="text-slate-400 text-center py-6">金額を入力してください</div>';
+      document.getElementById('reverseCoinTotal').textContent = '0 枚';
+      return;
+    }
+    out.forEach(o => {
+      const row = document.createElement('div');
+      row.className = 'flex items-center gap-4 p-3 bg-slate-50 rounded-lg' + (o.n === 0 ? ' opacity-40' : '');
+      row.innerHTML = `
+        <div class="flex-shrink-0">${svgCoin(o)}</div>
+        <div class="flex-1 font-semibold text-slate-700">${o.label}</div>
+        <div class="text-2xl font-bold text-amber-700 tabular-nums">× ${o.n}</div>
+        <div class="text-sm text-slate-500 tabular-nums w-24 text-right">¥${(o.n * o.val).toLocaleString()}</div>
+      `;
+      result.appendChild(row);
+    });
+    document.getElementById('reverseCoinTotal').textContent = `${total} 枚`;
+  }
+  document.getElementById('targetYen').addEventListener('input', () => { computeReverse(); save(); });
+
+  // load
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      const d = JSON.parse(saved);
+      if (d.counts) Object.assign(counts, d.counts);
+      if (d.target != null) document.getElementById('targetYen').value = d.target;
+      document.getElementById('loadIndicator').classList.remove('hidden');
+      setTimeout(() => document.getElementById('loadIndicator').classList.add('hidden'), 2500);
+    }
+  } catch(e) {}
+  renderCoinGrid();
+  updateTotals();
+</script>
+</body>
+</html>
